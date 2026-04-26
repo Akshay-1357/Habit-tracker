@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0d0f14" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="FitTrack" />
+  <meta name="description" content="Track daily habits, calories, protein, and weight." />
+
+  <title>FitTrack — Daily Habit Tracker</title>
+
+  <!-- PWA Manifest -->
+  <link rel="manifest" href="manifest.json" />
+
+  <!-- Stylesheet -->
+  <link rel="stylesheet" href="style.css" />
+
+  <!-- Chart.js from CDN -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+</head>
+<body>
+
+<div class="app-wrapper">
+
+  <!-- ══ HEADER ══════════════════════════════════ -->
+  <header class="app-header">
+    <div class="header-brand">
+      <div class="header-logo">💪</div>
+      <div>
+        <h1 class="header-title">Fit<span>Track</span></h1>
+      </div>
+    </div>
+    <div class="header-date" id="headerDate"></div>
+  </header>
+
+  <!-- ══ INSTALL BANNER ═══════════════════════════ -->
+  <div class="install-banner" id="installBanner">
+    <span>📲</span>
+    <div class="ib-text">
+      <strong>Install FitTrack</strong> on your home screen for offline access.
+    </div>
+    <button class="btn btn-secondary" id="installBtn" style="white-space:nowrap;font-size:0.75rem;padding:8px 12px;">
+      Install
+    </button>
+  </div>
+
+  <!-- ══ SUMMARY CARDS ════════════════════════════ -->
+  <section class="summary-bar" aria-label="Daily Summary">
+    <div class="summary-card card-score">
+      <span class="s-icon">🎯</span>
+      <span class="s-value" id="todayScore">—</span>
+      <span class="s-label">Today's Score</span>
+    </div>
+    <div class="summary-card card-weight">
+      <span class="s-icon">⚖️</span>
+      <span class="s-value" id="latestWeight">—</span>
+      <span class="s-label">Weight (kg)</span>
+    </div>
+    <div class="summary-card card-streak">
+      <span class="s-icon">🔥</span>
+      <span class="s-value" id="currentStreak">—</span>
+      <span class="s-label">Streak</span>
+    </div>
+  </section>
+
+  <!-- ══ STREAK DETAIL ════════════════════════════ -->
+  <div class="streak-row">
+    <div class="streak-badge">
+      <span class="sb-icon">🔥</span>
+      <div class="sb-info">
+        <div class="sb-val" id="streakCurrent">0</div>
+        <div class="sb-label">Current Streak</div>
+      </div>
+    </div>
+    <div class="streak-badge">
+      <span class="sb-icon">🏆</span>
+      <div class="sb-info">
+        <div class="sb-val" id="streakBest">0</div>
+        <div class="sb-label">Best Streak</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ══ INPUT SECTION ════════════════════════════ -->
+  <section class="section" id="inputSection" aria-label="Log Entry">
+    <div class="section-header">
+      <h2 class="section-title"><span class="dot"></span>Log Entry</h2>
+    </div>
+
+    <div class="input-card">
+
+      <!-- Date Row -->
+      <div class="date-row">
+        <label for="inputDate">📅 Date</label>
+        <input type="date" id="inputDate" aria-label="Entry date" />
+      </div>
+
+      <!-- Rest Day Toggle -->
+      <div class="rest-row" id="restRow">
+        <div class="rest-label">
+          <span>🌙</span>
+          <span>Rest Day</span>
+        </div>
+        <div class="toggle-wrap">
+          <span class="toggle-badge" id="restToggleBadge">NO</span>
+          <label class="toggle" aria-label="Rest day toggle">
+            <input type="checkbox" id="restToggle" />
+            <span class="toggle-slider"></span>
+          </label>
+        </div>
+      </div>
+
+      <!-- Habits -->
+      <div class="habits-title">✅ Habits</div>
+      <div class="habits-grid">
+
+        <!-- Workout -->
+        <div class="habit-item" id="workoutHabit">
+          <input type="checkbox" id="cbWorkout" />
+          <label class="habit-label" for="cbWorkout">
+            <span class="habit-icon">🏋️</span>
+            <span class="habit-text">Workout</span>
+            <span class="habit-check">
+              <svg viewBox="0 0 12 9" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <path d="M1 4L4.5 7.5L11 1" stroke="#0d0f14" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </span>
+          </label>
+        </div>
+
+        <!-- Study -->
+        <div class="habit-item">
+          <input type="checkbox" id="cbStudy" />
+          <label class="habit-label" for="cbStudy">
+            <span class="habit-icon">📚</span>
+            <span class="habit-text">Study</span>
+            <span class="habit-check">
+              <svg viewBox="0 0 12 9" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <path d="M1 4L4.5 7.5L11 1" stroke="#0d0f14" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </span>
+          </label>
+        </div>
+
+        <!-- Water -->
+        <div class="habit-item">
+          <input type="checkbox" id="cbWater" />
+          <label class="habit-label" for="cbWater">
+            <span class="habit-icon">💧</span>
+            <span class="habit-text">Water</span>
+            <span class="habit-check">
+              <svg viewBox="0 0 12 9" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <path d="M1 4L4.5 7.5L11 1" stroke="#0d0f14" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </span>
+          </label>
+        </div>
+
+        <!-- Sleep -->
+        <div class="habit-item">
+          <input type="checkbox" id="cbSleep" />
+          <label class="habit-label" for="cbSleep">
+            <span class="habit-icon">😴</span>
+            <span class="habit-text">Sleep 7-8h</span>
+            <span class="habit-check">
+              <svg viewBox="0 0 12 9" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <path d="M1 4L4.5 7.5L11 1" stroke="#0d0f14" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </span>
+          </label>
+        </div>
+
+        <!-- Protein Goal -->
+        <div class="habit-item" style="grid-column: span 2;">
+          <input type="checkbox" id="cbProteinGoal" />
+          <label class="habit-label" for="cbProteinGoal">
+            <span class="habit-icon">🥩</span>
+            <span class="habit-text">Hit Protein Goal</span>
+            <span class="habit-check">
+              <svg viewBox="0 0 12 9" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <path d="M1 4L4.5 7.5L11 1" stroke="#0d0f14" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </span>
+          </label>
+        </div>
+
+      </div>
+
+      <!-- Numeric Inputs -->
+      <div class="numeric-grid">
+        <div class="num-field">
+          <label for="inCalories">🔥 Calories</label>
+          <div class="num-input-wrap">
+            <input type="number" id="inCalories" placeholder="2000" min="0" max="15000" inputmode="numeric" />
+            <span class="unit">kcal</span>
+          </div>
+        </div>
+        <div class="num-field">
+          <label for="inProtein">💊 Protein</label>
+          <div class="num-input-wrap">
+            <input type="number" id="inProtein" placeholder="150" min="0" max="1000" inputmode="numeric" />
+            <span class="unit">g</span>
+          </div>
+        </div>
+        <div class="num-field" style="grid-column: span 2;">
+          <label for="inWeight">⚖️ Body Weight</label>
+          <div class="num-input-wrap">
+            <input type="number" id="inWeight" placeholder="75.5" min="20" max="400" step="0.1" inputmode="decimal" />
+            <span class="unit">kg</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Live Score Preview -->
+      <div class="score-preview">
+        <div>
+          <div class="sp-label">Today's Score</div>
+          <div class="score-bar-wrap">
+            <div class="score-bar" id="scoreBarFill" style="width:0%"></div>
+          </div>
+        </div>
+        <span class="sp-value" id="scorePercent">0%</span>
+      </div>
+
+      <!-- Action Buttons -->
+      <button class="btn btn-primary" id="saveBtn">💾  Save Entry</button>
+      <button class="btn btn-secondary" id="cancelEditBtn" style="display:none; margin-top:10px; width:100%;">
+        ✕ Cancel Edit
+      </button>
+
+    </div>
+  </section>
+
+  <!-- ══ WEIGHT CHART ══════════════════════════════ -->
+  <section class="section" aria-label="Weight Chart">
+    <div class="section-header">
+      <h2 class="section-title"><span class="dot"></span>Weight Trend</h2>
+    </div>
+    <div class="chart-card">
+      <div class="chart-header">
+        <span class="chart-title">BODY WEIGHT OVER TIME</span>
+        <div class="chart-legend">
+          <span class="dot"></span>
+          <span>Weight (kg)</span>
+        </div>
+      </div>
+      <div class="chart-wrap" id="chartWrap" style="display:none;">
+        <canvas id="weightChart"></canvas>
+      </div>
+      <div class="chart-empty" id="chartEmpty">
+        <span class="ce-icon">📉</span>
+        <span class="ce-text">Log weight in 2+ entries to see your trend</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- ══ HISTORY TABLE ═════════════════════════════ -->
+  <section class="section" aria-label="History">
+    <div class="section-header">
+      <h2 class="section-title"><span class="dot"></span>History</h2>
+      <span class="history-count" id="historyCount">0 entries</span>
+    </div>
+    <div class="history-card">
+      <div class="history-header">
+        <span style="font-size:0.78rem; color: var(--text-muted);">
+          🏋️ Workout &nbsp; 📚 Study &nbsp; 💧 Water &nbsp; 😴 Sleep &nbsp; 🥩 Protein
+        </span>
+      </div>
+      <div class="table-scroll">
+        <table>
+          <thead>
+            <tr>
+              <th>Date</th>
+              <th>Score</th>
+              <th>🏋️</th>
+              <th>📚</th>
+              <th>💧</th>
+              <th>😴</th>
+              <th>🥩</th>
+              <th>Rest</th>
+              <th>Cal</th>
+              <th>Pro</th>
+              <th>Wt</th>
+              <th>⚙️</th>
+            </tr>
+          </thead>
+          <tbody id="historyBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- ══ SPACER ════════════════════════════════════ -->
+  <div style="height: 20px;"></div>
+
+</div><!-- /app-wrapper -->
+
+<!-- ══ BOTTOM BAR ════════════════════════════════ -->
+<div class="bottom-bar">
+  <div class="streak-mini">
+    🔥 Streak: <strong id="bottomStreak">0</strong> days
+  </div>
+  <div style="display:flex; gap:8px;">
+    <button class="btn btn-danger" id="clearAllBtn" title="Clear all data" style="font-size:0.78rem; padding:9px 14px;">
+      🗑️ Clear All
+    </button>
+    <button class="btn btn-secondary" onclick="document.getElementById('inputSection').scrollIntoView({behavior:'smooth'})" style="font-size:0.78rem; padding:9px 14px;">
+      ✏️ Log
+    </button>
+  </div>
+</div>
+
+<!-- ══ TOAST ═════════════════════════════════════ -->
+<div class="toast" id="toast" role="alert" aria-live="polite"></div>
+
+<!-- ══ CLEAR ALL MODAL ═══════════════════════════ -->
+<div class="modal-overlay" id="clearModal" role="dialog" aria-modal="true" aria-labelledby="clearModalTitle">
+  <div class="modal-sheet">
+    <div class="modal-handle"></div>
+    <div class="modal-title" id="clearModalTitle">⚠️ Clear All Data</div>
+    <div class="modal-body">
+      This will permanently delete <strong>all</strong> your entries and reset streaks. This action cannot be undone.
+    </div>
+    <div class="modal-actions">
+      <button class="btn btn-secondary" id="cancelClear">Cancel</button>
+      <button class="btn btn-danger" id="confirmClear">Yes, Clear All</button>
+    </div>
+  </div>
+</div>
+
+<!-- ══ DELETE ENTRY MODAL ════════════════════════ -->
+<div class="modal-overlay" id="deleteModal" role="dialog" aria-modal="true" aria-labelledby="deleteModalTitle">
+  <div class="modal-sheet">
+    <div class="modal-handle"></div>
+    <div class="modal-title" id="deleteModalTitle">🗑️ Delete Entry</div>
+    <div class="modal-body">
+      Are you sure you want to delete this entry? This cannot be undone.
+    </div>
+    <div class="modal-actions">
+      <button class="btn btn-secondary" id="cancelDelete">Cancel</button>
+      <button class="btn btn-danger" id="confirmDelete">Yes, Delete</button>
+    </div>
+  </div>
+</div>
+
+<!-- ══ SCRIPT ════════════════════════════════════ -->
+<script src="script.js"></script>
+
+</body>
+</html>
