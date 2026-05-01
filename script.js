@@ -7,14 +7,21 @@
 
 /* ── Constants & Config ───────────────────────── */
 const STORAGE_KEY  = 'fittrack_entries';
-const SCORE_THRESH = 70; // % needed to maintain streak
-const TODAY        = new Date().toISOString().split('T')[0];
+const SETTINGS_KEY = 'fittrack_settings';
+const MEASURE_KEY   = 'fittrack_measurements';
+const SCORE_THRESH  = 70; // % needed to maintain streak
+const TODAY         = new Date().toISOString().split('T')[0];
 
 /* ── State ────────────────────────────────────── */
 let entries    = [];
+let settings   = { calorieGoal: 2200, proteinGoal: 160, weightUnit: 'kg', reminderTime: '21:00' };
+let measurements = [];
 let weightChart = null;
+let waistChart  = null;
 let editingDate = null;       // null = new entry, date string = editing existing
 let deferredInstallPrompt = null;
+let chartMode   = 'sundays';  // 'all' | 'sundays'
+let heatmapDate = new Date(); // For heatmap navigation
 
 /* ── DOM References ───────────────────────────── */
 const dom = {
@@ -37,15 +44,17 @@ const dom = {
   restRow:        document.getElementById('restRow'),
 
   cbWorkout:      document.getElementById('cbWorkout'),
-  cbStudy:        document.getElementById('cbStudy'),
   cbWater:        document.getElementById('cbWater'),
-  cbSleep:        document.getElementById('cbSleep'),
   cbProteinGoal:  document.getElementById('cbProteinGoal'),
+  inSleepHours:   document.getElementById('inSleepHours'),
+  inNotes:        document.getElementById('inNotes'),
   workoutHabit:   document.getElementById('workoutHabit'),
 
   inCalories:     document.getElementById('inCalories'),
   inProtein:      document.getElementById('inProtein'),
   inWeight:       document.getElementById('inWeight'),
+  calProgress:    document.getElementById('calProgress'),
+  proProgress:    document.getElementById('proProgress'),
 
   scorePercent:   document.getElementById('scorePercent'),
   scoreBarFill:   document.getElementById('scoreBarFill'),
@@ -62,18 +71,34 @@ const dom = {
   chartCanvas:    document.getElementById('weightChart'),
   chartEmpty:     document.getElementById('chartEmpty'),
 
-  // Bottom bar
-  bottomStreak:   document.getElementById('bottomStreak'),
+  // Sections
+  weeklySummary:  document.getElementById('weeklySummarySection'),
+  heatmapGrid:    document.getElementById('heatmapGrid'),
+  heatmapMonth:   document.getElementById('heatmapMonthLabel'),
+
+  // Measurements
+  inWaist:        document.getElementById('inWaist'),
+  inChest:        document.getElementById('inChest'),
+  inHips:         document.getElementById('inHips'),
+  waistChartCanvas: document.getElementById('waistChart'),
 
   // Modals
   clearModal:     document.getElementById('clearModal'),
   deleteModal:    document.getElementById('deleteModal'),
-  confirmDelete:  document.getElementById('confirmDelete'),
-  clearAllBtn:    document.getElementById('clearAllBtn'),
+  settingsModal:  document.getElementById('settingsModal'),
+  importModal:    document.getElementById('importModal'),
+  
+  // Settings Inputs
+  setCalorieGoal: document.getElementById('setCalorieGoal'),
+  setProteinGoal: document.getElementById('setProteinGoal'),
+  reminderTime:   document.getElementById('reminderTime'),
 
-  // Install
-  installBanner:  document.getElementById('installBanner'),
-  installBtn:     document.getElementById('installBtn'),
+  // Buttons
+  settingsBtn:    document.getElementById('settingsBtn'),
+  saveSettingsBtn: document.getElementById('saveSettingsBtn'),
+  exportBtn:      document.getElementById('exportBtn'),
+  importBtn:      document.getElementById('importBtn'),
+  importFile:     document.getElementById('importFile'),
 
   // Toast
   toast:          document.getElementById('toast'),
@@ -83,25 +108,51 @@ const dom = {
    DATA HELPERS
    ============================================= */
 
-/** Load entries from localStorage */
-function loadEntries() {
+/** Load everything from localStorage */
+function loadAllData() {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    entries = raw ? JSON.parse(raw) : [];
+    const rawEntries = localStorage.getItem(STORAGE_KEY);
+    entries = rawEntries ? JSON.parse(rawEntries) : [];
+
+    const rawSettings = localStorage.getItem(SETTINGS_KEY);
+    if (rawSettings) settings = { ...settings, ...JSON.parse(rawSettings) };
+
+    const rawMeasures = localStorage.getItem(MEASURE_KEY);
+    measurements = rawMeasures ? JSON.parse(rawMeasures) : [];
   } catch (e) {
-    console.error('Failed to load entries:', e);
-    entries = [];
+    console.error('Failed to load data:', e);
   }
 }
 
 /** Save entries to localStorage */
 function saveEntries() {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(entries));
-  } catch (e) {
-    console.error('Failed to save entries:', e);
-    showToast('Storage error — data may not be saved', 'error');
-  }
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(entries));
+}
+
+/** Save settings to localStorage */
+function saveSettings() {
+  localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+}
+
+/** Save measurements to localStorage */
+function saveMeasurements() {
+  localStorage.setItem(MEASURE_KEY, JSON.stringify(measurements));
+}
+
+/* =============================================
+   UNIT CONVERSION
+   ============================================= */
+
+const KG_TO_LBS = 2.20462;
+
+function formatWeight(kg) {
+  if (kg === null || kg === undefined) return null;
+  const val = settings.weightUnit === 'lbs' ? kg * KG_TO_LBS : kg;
+  return Number(val.toFixed(1));
+}
+
+function weightUnitLabel() {
+  return settings.weightUnit;
 }
 
 /** Find entry by date string */
@@ -125,7 +176,7 @@ function sortedEntries() {
  * @returns {number} 0-100
  */
 function calcScore(entry) {
-  const habits  = ['study', 'water', 'sleep', 'proteinGoal'];
+  const habits  = ['water', 'sleep', 'proteinGoal'];
   let total     = habits.length;
   let completed = habits.filter(h => entry[h]).length;
 
@@ -198,12 +249,32 @@ function updateScorePreview() {
   dom.scoreBarFill.style.width = `${score}%`;
 }
 
+function updateProgressBars() {
+  const cal = parseFloat(dom.inCalories.value) || 0;
+  const pro = parseFloat(dom.inProtein.value) || 0;
+  
+  // Calorie progress
+  const calPerc = Math.min((cal / settings.calorieGoal) * 100, 100);
+  dom.calProgress.style.width = `${calPerc}%`;
+  if (cal >= settings.calorieGoal * 1.15) dom.calProgress.style.background = 'var(--red)';
+  else if (cal > settings.calorieGoal) dom.calProgress.style.background = 'var(--orange)';
+  else dom.calProgress.style.background = '#22c55e';
+
+  // Protein progress
+  const proPerc = Math.min((pro / settings.proteinGoal) * 100, 100);
+  dom.proProgress.style.width = `${proPerc}%`;
+  dom.proProgress.style.background = proPerc >= 100 ? '#22c55e' : 'var(--blue)';
+}
+
 function getCurrentFormScore() {
   const isRest = dom.restToggle.checked;
-  const habits = ['cbStudy', 'cbWater', 'cbSleep', 'cbProteinGoal'];
+  const habits = ['cbWater', 'cbProteinGoal'];
 
-  let total     = habits.length;
+  let total     = habits.length + 1; // +1 for sleep
   let completed = habits.filter(id => dom[id].checked).length;
+  
+  const sleepVal = parseFloat(dom.inSleepHours.value) || 0;
+  if (sleepVal >= 7) completed += 1;
 
   if (!isRest) {
     total     += 1;
@@ -222,9 +293,10 @@ function resetForm() {
   editingDate = null;
   dom.inputDate.value    = TODAY;
   dom.restToggle.checked = false;
-  dom.cbWorkout.checked = dom.cbStudy.checked = dom.cbWater.checked
-    = dom.cbSleep.checked = dom.cbProteinGoal.checked = false;
+  dom.cbWorkout.checked = dom.cbWater.checked = dom.cbProteinGoal.checked = false;
+  dom.inSleepHours.value = '';
   dom.inCalories.value = dom.inProtein.value = dom.inWeight.value = '';
+  dom.inNotes.value = '';
 
   dom.saveBtn.textContent = '💾  Save Entry';
   dom.cancelEditBtn.style.display = 'none';
@@ -232,6 +304,7 @@ function resetForm() {
 
   applyRestDayUi(false);
   updateScorePreview();
+  updateProgressBars();
 }
 
 /** Populate form with an existing entry for editing */
@@ -243,11 +316,12 @@ function populateForm(entry) {
   dom.cbWorkout.checked   = entry.workout;
   dom.cbStudy.checked     = entry.study;
   dom.cbWater.checked     = entry.water;
-  dom.cbSleep.checked     = entry.sleep;
+  dom.inSleepHours.value  = entry.sleepHours || '';
   dom.cbProteinGoal.checked = entry.proteinGoal;
   dom.inCalories.value    = entry.calories || '';
   dom.inProtein.value     = entry.protein  || '';
   dom.inWeight.value      = entry.weight   || '';
+  dom.inNotes.value       = entry.notes    || '';
 
   dom.saveBtn.textContent = '✏️  Update Entry';
   dom.cancelEditBtn.style.display = 'flex';
@@ -291,16 +365,18 @@ function validateForm() {
 
 /** Build entry object from current form values */
 function buildEntry() {
+  const sleepH = dom.inSleepHours.value !== '' ? +dom.inSleepHours.value : null;
   return {
     date:        dom.inputDate.value,
     workout:     dom.cbWorkout.checked,
-    study:       dom.cbStudy.checked,
     water:       dom.cbWater.checked,
-    sleep:       dom.cbSleep.checked,
+    sleepHours:  sleepH,
+    sleep:       sleepH >= 7,
     proteinGoal: dom.cbProteinGoal.checked,
     calories:    dom.inCalories.value !== '' ? +dom.inCalories.value : null,
     protein:     dom.inProtein.value  !== '' ? +dom.inProtein.value  : null,
     weight:      dom.inWeight.value   !== '' ? +dom.inWeight.value   : null,
+    notes:       dom.inNotes.value,
     restDay:     dom.restToggle.checked,
   };
 }
@@ -367,9 +443,12 @@ function confirmClearAll() {
 /** Main render — updates all UI sections */
 function renderAll() {
   renderSummaryCards();
+  renderWeeklySummary();
   renderStreaks();
   renderHistoryTable();
   renderWeightChart();
+  renderHeatmap(heatmapDate.getFullYear(), heatmapDate.getMonth());
+  renderMeasurementsChart();
 }
 
 /** Update the 3 top summary cards */
@@ -383,7 +462,7 @@ function renderSummaryCards() {
   // Latest weight
   const withWeight = sortedEntries().filter(e => e.weight != null);
   const latestW    = withWeight[0]?.weight ?? null;
-  dom.latestWeight.textContent = latestW !== null ? `${latestW}` : '—';
+  dom.latestWeight.textContent = latestW !== null ? formatWeight(latestW) : '—';
   dom.latestWeight.closest('.summary-card').classList.toggle('has-data', latestW !== null);
 
   // Current streak
@@ -391,8 +470,9 @@ function renderSummaryCards() {
   dom.currentStreak.textContent = current > 0 ? `${current}d` : '—';
   dom.currentStreak.closest('.summary-card').classList.toggle('has-data', current > 0);
 
-  // Bottom bar streak
-  dom.bottomStreak.textContent = current;
+  // Unit labels
+  document.querySelectorAll('.u-weight').forEach(el => el.textContent = weightUnitLabel());
+  dom.inWeight.placeholder = settings.weightUnit === 'lbs' ? '166.4' : '75.5';
 }
 
 /** Render streak detail row */
@@ -400,6 +480,167 @@ function renderStreaks() {
   const { current, best } = calcStreaks();
   dom.streakCurrent.textContent = current;
   dom.streakBest.textContent    = best;
+  // Bottom bar streak
+  document.getElementById('bottomStreak').textContent = current;
+}
+
+/** Feature 5 — Weekly Summary Card */
+function renderWeeklySummary() {
+  if (entries.length === 0) {
+    dom.weeklySummary.innerHTML = '';
+    return;
+  }
+
+  // Last 7 days
+  const sorted = sortedEntries();
+  const last7 = sorted.slice(0, 7);
+  
+  const avgScore = Math.round(last7.reduce((acc, e) => acc + calcScore(e), 0) / last7.length);
+  const workouts = last7.filter(e => e.workout).length;
+  
+  const weights = last7.filter(e => e.weight != null).map(e => e.weight);
+  const avgWeight = weights.length > 0 ? (weights.reduce((acc, w) => acc + w, 0) / weights.length) : null;
+  
+  const bestDay = last7.reduce((prev, curr) => (calcScore(curr) > calcScore(prev) ? curr : prev), last7[0]);
+  const bestScore = calcScore(bestDay);
+
+  dom.weeklySummary.innerHTML = `
+    <div class="section-header">
+      <h2 class="section-title"><span class="dot"></span>Last 7 Days</h2>
+    </div>
+    <div class="weekly-summary-card">
+      <div class="ws-item">
+        <span class="ws-label">Avg Score</span>
+        <span class="ws-value" style="color: ${avgScore >= 70 ? 'var(--accent)' : avgScore >= 40 ? 'var(--orange)' : 'var(--red)'}">${avgScore}%</span>
+      </div>
+      <div class="ws-item">
+        <span class="ws-label">Workouts</span>
+        <span class="ws-value">${workouts}/7</span>
+      </div>
+      <div class="ws-item">
+        <span class="ws-label">Avg Weight</span>
+        <span class="ws-value">${avgWeight ? formatWeight(avgWeight) + weightUnitLabel() : '—'}</span>
+      </div>
+      <div class="ws-item">
+        <span class="ws-label">Best Day</span>
+        <span class="ws-value">${bestScore}%</span>
+      </div>
+    </div>
+  `;
+}
+
+/** Feature 6 — Monthly Heatmap */
+function renderHeatmap(year, month) {
+  const firstDay = new Date(year, month, 1).getDay(); // 0=Sun
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const monthName = new Date(year, month).toLocaleString('en-US', { month: 'long', year: 'numeric' });
+  
+  dom.heatmapMonth.textContent = monthName;
+  dom.heatmapGrid.innerHTML = '';
+
+  // Header days
+  ['S','M','T','W','T','F','S'].forEach(d => {
+    const el = document.createElement('div');
+    el.className = 'heatmap-day-header';
+    el.textContent = d;
+    el.style.fontSize = '0.6rem';
+    el.style.color = 'var(--text-muted)';
+    el.style.textAlign = 'center';
+    dom.heatmapGrid.appendChild(el);
+  });
+
+  // Empty slots for first week
+  for (let i = 0; i < firstDay; i++) {
+    const el = document.createElement('div');
+    el.className = 'heatmap-day empty';
+    dom.heatmapGrid.appendChild(el);
+  }
+
+  // Days
+  for (let day = 1; day <= daysInMonth; day++) {
+    const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    const entry = findEntry(dateStr);
+    const score = entry ? calcScore(entry) : null;
+    
+    const el = document.createElement('div');
+    el.className = 'heatmap-day' + (entry ? ' has-data' : '');
+    el.textContent = day;
+    
+    if (score !== null) {
+      if (score >= 70) el.style.background = '#22c55e';
+      else if (score >= 40) el.style.background = '#eab308';
+      else el.style.background = '#ef4444';
+      el.style.color = '#000';
+    }
+    
+    dom.heatmapGrid.appendChild(el);
+  }
+}
+
+/** Feature 10 — Body Measurements */
+function renderMeasurementsChart() {
+  if (measurements.length < 2) {
+    if (waistChart) { waistChart.destroy(); waistChart = null; }
+    return;
+  }
+
+  const sorted = [...measurements].sort((a, b) => a.date.localeCompare(b.date));
+  const labels = sorted.map(m => {
+    const d = new Date(m.date + 'T12:00:00');
+    return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  });
+  const data = sorted.map(m => m.waist);
+
+  if (waistChart) waistChart.destroy();
+
+  waistChart = new Chart(dom.waistChartCanvas, {
+    type: 'line',
+    data: {
+      labels,
+      datasets: [{
+        label: 'Waist (cm)',
+        data,
+        borderColor: '#b57bee',
+        backgroundColor: 'rgba(181, 123, 238, 0.1)',
+        borderWidth: 2,
+        pointRadius: 3,
+        tension: 0.3,
+        fill: true
+      }]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: { legend: { display: false } },
+      scales: {
+        x: { display: false },
+        y: {
+          grid: { color: 'rgba(42, 47, 61, 0.3)' },
+          ticks: { color: '#4f5668', font: { size: 9 } }
+        }
+      }
+    }
+  });
+}
+
+function handleSaveMeasurements() {
+  const waist = parseFloat(dom.inWaist.value);
+  const chest = parseFloat(dom.inChest.value);
+  const hips  = parseFloat(dom.inHips.value);
+
+  if (isNaN(waist)) { showToast('⚠️ Please enter waist', 'error'); return; }
+
+  measurements.push({
+    date: TODAY,
+    waist,
+    chest: chest || null,
+    hips: hips || null
+  });
+
+  saveMeasurements();
+  renderMeasurementsChart();
+  showToast('📏 Measurements logged!', 'success');
+  dom.inWaist.value = dom.inChest.value = dom.inHips.value = '';
 }
 
 /** Render the history table */
@@ -429,7 +670,6 @@ function renderHistoryTable() {
 
     const habits = [
       { key: 'workout',     icon: '🏋️', skip: entry.restDay },
-      { key: 'study',       icon: '📚' },
       { key: 'water',       icon: '💧' },
       { key: 'sleep',       icon: '😴' },
       { key: 'proteinGoal', icon: '🥩' },
@@ -437,7 +677,14 @@ function renderHistoryTable() {
 
     const habitCells = habits.map(h => {
       if (h.skip) return `<td><span class="habit-dot" title="Rest Day">😴</span></td>`;
-      return `<td><span class="habit-dot" title="${h.key}">${entry[h.key] ? h.icon : '—'}</span></td>`;
+      const val = entry[h.key];
+      let display = '—';
+      if (h.key === 'sleep') {
+        display = entry.sleepHours ? `${entry.sleepHours}h` : '—';
+      } else {
+        display = val ? h.icon : '—';
+      }
+      return `<td><span class="habit-dot" title="${h.key}">${display}</span></td>`;
     }).join('');
 
     return `
@@ -458,7 +705,8 @@ function renderHistoryTable() {
         </td>
         <td><span class="val-pill">${entry.calories != null ? entry.calories : '—'}</span></td>
         <td><span class="val-pill">${entry.protein  != null ? entry.protein + 'g' : '—'}</span></td>
-        <td><span class="val-pill">${entry.weight   != null ? entry.weight + 'kg' : '—'}</span></td>
+        <td><span class="val-pill">${entry.weight   != null ? formatWeight(entry.weight) : '—'}</span></td>
+        <td><span class="val-pill" title="${entry.notes || ''}">${entry.notes ? entry.notes.substring(0, 15) + (entry.notes.length > 15 ? '...' : '') : '—'}</span></td>
         <td>
           <div class="action-btns">
             <button class="btn btn-icon btn-edit" onclick="handleEdit('${entry.date}')" title="Edit">✏️</button>
@@ -471,11 +719,18 @@ function renderHistoryTable() {
 
 /** Render weight chart using Chart.js */
 function renderWeightChart() {
-  const withWeight = sortedEntries()
-    .filter(e => e.weight != null)
-    .reverse(); // ascending by date
+  let filtered = entries.filter(e => e.weight != null);
 
-  if (withWeight.length < 2) {
+  if (chartMode === 'sundays') {
+    filtered = filtered.filter(e => {
+      const d = new Date(e.date + 'T12:00:00');
+      return d.getDay() === 0;
+    });
+  }
+
+  filtered.sort((a, b) => a.date.localeCompare(b.date));
+
+  if (filtered.length < 2) {
     dom.chartWrap.style.display  = 'none';
     dom.chartEmpty.style.display = 'flex';
     if (weightChart) { weightChart.destroy(); weightChart = null; }
@@ -485,11 +740,11 @@ function renderWeightChart() {
   dom.chartWrap.style.display  = 'block';
   dom.chartEmpty.style.display = 'none';
 
-  const labels = withWeight.map(e => {
+  const labels = filtered.map(e => {
     const d = new Date(e.date + 'T12:00:00');
     return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
   });
-  const data = withWeight.map(e => e.weight);
+  const data = filtered.map(e => formatWeight(e.weight));
 
   if (weightChart) weightChart.destroy();
 
@@ -498,7 +753,7 @@ function renderWeightChart() {
     data: {
       labels,
       datasets: [{
-        label: 'Weight (kg)',
+        label: `Weight (${weightUnitLabel()})`,
         data,
         borderColor: '#4da6ff',
         backgroundColor: 'rgba(77, 166, 255, 0.08)',
@@ -510,6 +765,7 @@ function renderWeightChart() {
         pointHoverRadius: 7,
         tension: 0.45,
         fill: true,
+        spanGaps: false
       }]
     },
     options: {
@@ -527,7 +783,7 @@ function renderWeightChart() {
           bodyFont: { family: 'DM Sans', weight: '600', size: 14 },
           padding: 10,
           callbacks: {
-            label: ctx => ` ${ctx.parsed.y} kg`,
+            label: ctx => ` ${ctx.parsed.y} ${weightUnitLabel()}`,
           }
         }
       },
@@ -542,7 +798,7 @@ function renderWeightChart() {
           ticks: {
             color: '#4f5668',
             font: { family: 'DM Sans', size: 10 },
-            callback: v => `${v}kg`,
+            callback: v => `${v}${weightUnitLabel()}`,
             maxTicksLimit: 5,
           },
           border: { display: false }
@@ -551,6 +807,109 @@ function renderWeightChart() {
     }
   });
 }
+
+/* =============================================
+   SETTINGS & UTILS
+   ============================================= */
+
+function openSettings() {
+  dom.setCalorieGoal.value = settings.calorieGoal;
+  dom.setProteinGoal.value = settings.proteinGoal;
+  dom.reminderTime.value   = settings.reminderTime;
+  document.querySelector(`input[name="weightUnit"][value="${settings.weightUnit}"]`).checked = true;
+  openModal('settingsModal');
+}
+
+function saveSettingsUI() {
+  settings.calorieGoal = parseInt(dom.setCalorieGoal.value) || 2200;
+  settings.proteinGoal = parseInt(dom.setProteinGoal.value) || 160;
+  settings.reminderTime = dom.reminderTime.value || '21:00';
+  settings.weightUnit   = document.querySelector('input[name="weightUnit"]:checked').value;
+  
+  saveSettings();
+  closeModal('settingsModal');
+  renderAll();
+  showToast('⚙️ Settings saved!', 'success');
+}
+
+/** Feature 8 — Export / Import */
+function exportEntries() {
+  const data = JSON.stringify(entries, null, 2);
+  const blob = new Blob([data], { type: 'application/json' });
+  const url  = URL.createObjectURL(blob);
+  const a    = document.createElement('a');
+  a.href     = url;
+  a.download = `fittrack-backup-${TODAY}.json`;
+  a.click();
+  URL.revokeObjectURL(url);
+  showToast('📤 Backup downloaded!', 'success');
+}
+
+let importedData = [];
+
+function handleImportClick() {
+  dom.importFile.click();
+}
+
+function handleFileImport(e) {
+  const file = e.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = (event) => {
+    try {
+      importedData = JSON.parse(event.target.result);
+      document.getElementById('importCount').textContent = importedData.length;
+      openModal('importModal');
+    } catch (err) {
+      showToast('⚠️ Invalid JSON file', 'error');
+    }
+  };
+  reader.readAsText(file);
+}
+
+function finalizeImport(mode) {
+  if (mode === 'replace') {
+    entries = importedData;
+  } else {
+    // Merge: deduplicate by date, keeping imported on conflict
+    const entryMap = new Map();
+    entries.forEach(e => entryMap.set(e.date, e));
+    importedData.forEach(e => entryMap.set(e.date, e));
+    entries = Array.from(entryMap.values());
+  }
+  saveEntries();
+  closeModal('importModal');
+  renderAll();
+  showToast('📥 Import successful!', 'success');
+}
+
+/** Feature 9 — Push Notification Reminder */
+async function checkReminders() {
+  if (!('Notification' in window)) return;
+  
+  const [h, m] = settings.reminderTime.split(':').map(Number);
+  const now = new Date();
+  
+  // Only check if it's past the reminder time
+  const reminderTimeToday = new Date();
+  reminderTimeToday.setHours(h, m, 0, 0);
+
+  if (now >= reminderTimeToday) {
+    const todayEntry = findEntry(TODAY);
+    if (!todayEntry) {
+      const permission = await Notification.requestPermission();
+      if (permission === 'granted') {
+        new Notification('FitTrack Reminder', {
+          body: "You haven't logged today's progress yet!",
+          icon: '/icons/icon-192.png'
+        });
+      }
+    }
+  }
+}
+
+// Check every minute
+setInterval(checkReminders, 60000);
 
 /* =============================================
    UI HELPERS
@@ -604,9 +963,60 @@ function initEvents() {
   });
 
   // Checkbox changes → live score preview
-  ['cbWorkout','cbStudy','cbWater','cbSleep','cbProteinGoal'].forEach(id => {
+  ['cbWorkout','cbWater','cbProteinGoal'].forEach(id => {
     dom[id].addEventListener('change', updateScorePreview);
   });
+
+  // Numeric changes → progress bars & score
+  ['inCalories', 'inProtein'].forEach(id => {
+    dom[id].addEventListener('input', updateProgressBars);
+  });
+  dom.inSleepHours.addEventListener('input', updateScorePreview);
+
+  // Settings
+  dom.settingsBtn.addEventListener('click', openSettings);
+  dom.saveSettingsBtn.addEventListener('click', saveSettingsUI);
+  document.getElementById('closeSettings').addEventListener('click', () => closeModal('settingsModal'));
+
+  // Import / Export
+  dom.exportBtn.addEventListener('click', exportEntries);
+  dom.importBtn.addEventListener('click', handleImportClick);
+  dom.importFile.addEventListener('change', handleFileImport);
+  document.getElementById('mergeImportBtn').addEventListener('click', () => finalizeImport('merge'));
+  document.getElementById('replaceImportBtn').addEventListener('click', () => finalizeImport('replace'));
+  document.getElementById('cancelImport').addEventListener('click', () => closeModal('importModal'));
+
+  // Heatmap Nav
+  document.getElementById('prevMonth').addEventListener('click', () => {
+    heatmapDate.setMonth(heatmapDate.getMonth() - 1);
+    renderHeatmap(heatmapDate.getFullYear(), heatmapDate.getMonth());
+  });
+  document.getElementById('nextMonth').addEventListener('click', () => {
+    heatmapDate.setMonth(heatmapDate.getMonth() + 1);
+    renderHeatmap(heatmapDate.getFullYear(), heatmapDate.getMonth());
+  });
+
+  // Chart Tabs
+  document.querySelectorAll('.tab-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      chartMode = btn.dataset.mode;
+      renderWeightChart();
+    });
+  });
+
+  // Measurements Collapsible
+  document.getElementById('measurementsTrigger').addEventListener('click', () => {
+    document.getElementById('measurementsTrigger').classList.toggle('active');
+    document.getElementById('measurementsContent').classList.toggle('show');
+    if (document.getElementById('measurementsContent').classList.contains('show')) {
+      renderMeasurementsChart();
+    }
+  });
+
+  // Save Measurements
+  document.getElementById('saveMeasurementsBtn').addEventListener('click', handleSaveMeasurements);
 
   // Save
   dom.saveBtn.addEventListener('click', handleSave);
@@ -676,12 +1086,13 @@ function registerServiceWorker() {
    ============================================= */
 
 function init() {
-  loadEntries();
+  loadAllData();
   registerServiceWorker();
   renderHeaderDate();
   resetForm();
   renderAll();
   initEvents();
+  checkReminders();
 
   // Auto-scroll to today's entry if it exists
   setTimeout(() => {
